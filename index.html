@@ -900,41 +900,29 @@ function showCloudError(err){console.error(err);alert('Không thể thực hiệ
 
 async function loadPeople(options={}){
   const renderUI=options.renderUI!==false;
-  if(!(managerSession?.access_token && managerPermission && managerPermission.trang_thai===true)){people=[];return;}
-  // Sau khi xác thực và kiểm tra quyền, hiện bản dữ liệu đã đồng bộ lần trước từ localStorage ngay;
-  // luôn tải dữ liệu máy chủ ở nền để cập nhật. Cache được tách theo user ID, không thay thế xác thực/phân quyền.
+  if(!(managerSession?.access_token && managerPermission && managerPermission.trang_thai===true)){people=[];return false;}
+  // Supabase là nguồn dữ liệu chính thức duy nhất. Cache trên thiết bị chỉ là bản dự phòng,
+  // tuyệt đối không nạp cache vào dashboard vì mỗi máy có thể đang giữ một phiên bản khác nhau.
   const cacheKey='btxh_people_cache_v3_'+String(managerSession?.user?.id||'');
-  let cacheShown=false;
-  try{
-    let cached=localStorage.getItem(cacheKey);
-    // Di chuyển cache phiên cũ nếu có, để người dùng không phải chờ tải lại chỉ vì đổi phiên bản.
-    if(!cached){
-      const oldKey='btxh_people_cache_'+String(managerSession?.user?.id||'');
-      cached=sessionStorage.getItem(oldKey);
-      if(cached){try{localStorage.setItem(cacheKey,cached)}catch(_){} }
-    }
-    if(cached){
-      const parsed=JSON.parse(cached);
-      // Sau khi xác thực quyền thành công, hiển thị cache của đúng tài khoản ngay để
-      // người dùng không phải nhìn màn hình trống trong lúc máy chủ tải dữ liệu mới.
-      if(Array.isArray(parsed)){people=sortPeopleByName(parsed); cacheShown=parsed.length>0;}
-    }
-  }catch(e){console.warn('Không đọc được dữ liệu lưu tạm:',e)}
-  const hadCache=Array.isArray(people)&&people.length>0;
-  if(cacheShown && renderUI && !document.querySelector('.modal.show')){
-    const notice=$('authNotice');
-    if(notice){notice.textContent='Đang hiển thị dữ liệu đã lưu trên thiết bị; hệ thống đang cập nhật dữ liệu mới nhất từ máy chủ.';notice.style.display='block';}
-    render();
+  const hadServerData=Array.isArray(people)&&people.length>0;
+  const notice=$('authNotice');
+  if(notice && renderUI){
+    notice.textContent=hadServerData
+      ?'Đang kiểm tra và đồng bộ dữ liệu mới nhất từ máy chủ…'
+      :'Đang tải dữ liệu chính thức từ máy chủ…';
+    notice.style.display='block';
   }
   // Tải danh sách hồ sơ và lịch khám đột xuất đồng thời để giảm tổng thời gian chờ.
-  const dxPromise=loadDx().catch(dxError=>{console.warn('Không tải được lịch khám đột xuất:',dxError);return null;});
+  const dxPromise=loadDx().catch(dxError=>{
+    console.warn('Không tải được lịch khám đột xuất:',dxError);
+    return null;
+  });
   try{
-    // Dùng trang 1.000 dòng (mức phân trang thông dụng của PostgREST) để giảm số
-    // lượt gọi tuần tự; dữ liệu vẫn được phân trang nếu vượt giới hạn này.
+    // Phân trang đầy đủ, có thứ tự ổn định để các thiết bị đọc danh sách nhất quán hơn.
     const rows=[]; const pageSize=1000; let offset=0;
     while(true){
-      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data,updated_at&limit=${pageSize}&offset=${offset}`);
-      if(!r.ok)throw new Error(await r.text());
+      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data,updated_at&order=id.asc&limit=${pageSize}&offset=${offset}`);
+      if(!r.ok)throw new Error('Không tải được danh sách hồ sơ (HTTP '+r.status+'): '+await r.text());
       const page=await r.json();
       if(!Array.isArray(page))throw new Error('Dữ liệu danh sách từ Supabase không đúng định dạng.');
       rows.push(...page);
@@ -943,30 +931,37 @@ async function loadPeople(options={}){
     }
     const oldById=new Map(people.map(p=>[String(p.id),p]));
     const dxMap=await dxPromise;
-    people=sortPeopleByName(rows.map(x=>{
+    const freshPeople=sortPeopleByName(rows.map(x=>{
       const item=Object.assign({id:x.id},x.data||{});
       const previous=oldById.get(String(x.id));
+      // Ảnh cũ chỉ được giữ tạm khi cùng hồ sơ chưa có ảnh trong dữ liệu tóm tắt.
       if(previous && Object.prototype.hasOwnProperty.call(previous,'photo')) item.photo=previous.photo;
-      // Chỉ ghép lịch khám sau khi đã có danh sách hồ sơ mới từ máy chủ,
-      // tránh race condition khiến số liệu/vị trí dùng lịch khám cũ.
+      // Chỉ ghép lịch khám sau khi đã có danh sách hồ sơ mới từ máy chủ.
       if(dxMap) item.khamDotXuat=dxMap[String(x.id)]||[];
       return item;
     }));
+    // Chỉ thay dữ liệu đang hiển thị sau khi đã tải xong toàn bộ các trang từ máy chủ.
+    people=freshPeople;
     try{localStorage.setItem(cacheKey,JSON.stringify(people));}catch(e){console.warn('Không lưu được dữ liệu tạm:',e)}
     // Không dựng lại giao diện khi người dùng đang nhập/sửa; render() sẽ đóng/ghi đè trạng thái biểu mẫu.
     const userIsEditing = !!document.querySelector('.modal.show') || !!document.activeElement?.closest('#personForm, #loginModal, form');
     if(renderUI && !userIsEditing) render();
-    const notice=$('authNotice');
-    if(notice){notice.textContent='Đã đồng bộ dữ liệu mới nhất từ máy chủ lúc '+new Date().toLocaleTimeString('vi-VN')+'. Tổng hồ sơ tải được: '+people.length+'.';notice.style.display='block';}
+    if(notice){
+      notice.textContent='Đã xác nhận đồng bộ từ máy chủ lúc '+new Date().toLocaleTimeString('vi-VN')+'. Tổng hồ sơ: '+people.length+'.'+(dxMap?'':' Chưa tải được lịch khám đột xuất; vui lòng kiểm tra kết nối.');
+      notice.style.display='block';
+    }
+    return true;
   }catch(e){
     console.error('Không đồng bộ được danh sách hồ sơ từ Supabase:',e);
-    if(hadCache){
-      const notice=$('authNotice');
-      if(notice){notice.textContent='Chưa đồng bộ được dữ liệu mới nhất từ máy chủ. Đang hiển thị dữ liệu đã lưu trên thiết bị; số liệu có thể chưa phải số mới nhất.';notice.style.display='block';}
-      if(renderUI) render();
-      const staleNotice=$('authNotice');
-      if(staleNotice){staleNotice.textContent='CHƯA ĐỒNG BỘ ĐƯỢC: đang hiển thị dữ liệu lưu tạm, chưa xác nhận số liệu mới nhất từ máy chủ. Kiểm tra mạng/Supabase rồi tải lại.';staleNotice.style.display='block';}
-    }else if(renderUI) showCloudError(e);
+    // Giữ nguyên dữ liệu đang có trong bộ nhớ để không phá thao tác hiện tại,
+    // nhưng không lấy cache riêng của thiết bị làm số liệu thay thế.
+    if(notice){
+      notice.textContent='CHƯA XÁC NHẬN ĐƯỢC DỮ LIỆU MỚI NHẤT TỪ MÁY CHỦ. '+(hadServerData?'Đang giữ nguyên dữ liệu đã tải trước đó trong phiên này. ':'Chưa có dữ liệu chính thức để hiển thị. ')+'Kiểm tra mạng/Supabase rồi thử đồng bộ lại.';
+      notice.style.display='block';
+    }
+    if(renderUI && !hadServerData && !document.querySelector('.modal.show')) render();
+    if(renderUI && !hadServerData && !notice) showCloudError(e);
+    return false;
   }
 }
 async function loadDx(){
@@ -1141,27 +1136,44 @@ function allDailyEvents(){
     .sort((a,b)=>String(b.dateTime||'').localeCompare(String(a.dateTime||'')));
 }
 
-// ADMIN có thể xóa riêng một diễn biến đã ghi nhận nhầm mà không xóa hồ sơ đối tượng.
+// ADMIN có thể xóa riêng một diễn biến; luôn đọc bản mới nhất từ máy chủ,
+// xác nhận bản ghi đã cập nhật rồi đồng bộ lại giao diện trên thiết bị hiện tại.
 async function deleteDailyEvent(personId,eventId){
   if(!isAdmin()){alert('Chỉ ADMIN mới được xóa diễn biến.');return;}
   if(!personId||!eventId){alert('Diễn biến này không có mã định danh để xóa an toàn. Vui lòng không xóa hồ sơ đối tượng.');return;}
-  const person=people.find(p=>String(p.id)===String(personId));
-  if(!person){alert('Không tìm thấy hồ sơ đối tượng. Vui lòng tải lại trang.');return;}
-  const event=(person.dienBienHangNgay||[]).find(e=>String(e.id)===String(eventId));
-  if(!event){alert('Không tìm thấy diễn biến này hoặc diễn biến đã được xóa.');return;}
-  if(!confirm('Xóa riêng diễn biến này của '+(event.ten||person.ten||'đối tượng')+'? Hồ sơ đối tượng vẫn được giữ nguyên.'))return;
-  const oldEvents=Array.isArray(person.dienBienHangNgay)?person.dienBienHangNgay:[];
-  const updatedEvents=oldEvents.filter(e=>String(e.id)!==String(eventId));
+  const cachedPerson=people.find(p=>String(p.id)===String(personId));
+  if(!cachedPerson){alert('Không tìm thấy hồ sơ đối tượng. Vui lòng đồng bộ dữ liệu rồi thử lại.');return;}
+  const cachedEvent=(cachedPerson.dienBienHangNgay||[]).find(e=>String(e.id)===String(eventId));
+  if(!cachedEvent){alert('Không tìm thấy diễn biến này hoặc diễn biến đã được xóa. Vui lòng đồng bộ dữ liệu.');return;}
+  if(!confirm('Xóa riêng diễn biến này của '+(cachedEvent.ten||cachedPerson.ten||'đối tượng')+'? Hồ sơ đối tượng vẫn được giữ nguyên.'))return;
   try{
-    const updatedPerson={...person,dienBienHangNgay:updatedEvents,updated:new Date().toISOString()};
-    const response=await api('so_tay_suc_khoe?id=eq.'+encodeURIComponent(personId),{
+    // Lấy dữ liệu mới nhất để tránh ghi đè các chỉnh sửa vừa được thiết bị khác lưu.
+    const latestResponse=await api('so_tay_suc_khoe?select=id,data&id=eq.'+encodeURIComponent(personId)+'&limit=1');
+    if(!latestResponse.ok)throw new Error('Không đọc được hồ sơ mới nhất: '+await latestResponse.text());
+    const latestRows=await latestResponse.json();
+    if(!Array.isArray(latestRows)||!latestRows.length)throw new Error('Không tìm thấy hồ sơ trên máy chủ. Không có dữ liệu nào bị xóa.');
+    const latestPerson=Object.assign({id:latestRows[0].id},latestRows[0].data||{});
+    const latestEvents=Array.isArray(latestPerson.dienBienHangNgay)?latestPerson.dienBienHangNgay:[];
+    if(!latestEvents.some(e=>String(e.id)===String(eventId)))throw new Error('Diễn biến không còn tồn tại trên máy chủ; dữ liệu trên màn hình có thể đã cũ. Hãy đồng bộ lại.');
+    const updatedEvents=latestEvents.filter(e=>String(e.id)!==String(eventId));
+    const updatedAt=new Date().toISOString();
+    const updatedPerson={...latestPerson,dienBienHangNgay:updatedEvents,updated:updatedAt};
+    const response=await api('so_tay_suc_khoe?id=eq.'+encodeURIComponent(personId)+'&select=id,data',{
       method:'PATCH',
-      headers:headers({'Prefer':'return=minimal'}),
-      body:JSON.stringify({data:updatedPerson,updated_at:new Date().toISOString()})
+      headers:headers({'Prefer':'return=representation'}),
+      body:JSON.stringify({data:updatedPerson,updated_at:updatedAt})
     });
-    if(!response.ok)throw new Error(await response.text());
-    person.dienBienHangNgay=updatedEvents;
-    person.updated=updatedPerson.updated;
+    if(!response.ok)throw new Error('Máy chủ từ chối cập nhật: '+await response.text());
+    const patchedRows=await response.json();
+    if(!Array.isArray(patchedRows)||!patchedRows.some(r=>String(r.id)===String(personId)))
+      throw new Error('Máy chủ không xác nhận hồ sơ đã được cập nhật (có thể tài khoản thiếu quyền UPDATE). Chưa thể xác nhận xóa thành công.');
+    const saved=patchedRows.find(r=>String(r.id)===String(personId));
+    const savedEvents=Array.isArray(saved?.data?.dienBienHangNgay)?saved.data.dienBienHangNgay:[];
+    if(savedEvents.some(e=>String(e.id)===String(eventId)))
+      throw new Error('Máy chủ vẫn còn diễn biến này sau khi cập nhật. Vui lòng kiểm tra quyền UPDATE/RLS.');
+    // Đọc lại danh sách chính thức từ view và đồng bộ lại báo cáo.
+    const synced=await loadPeople({renderUI:false});
+    if(!synced)throw new Error('Đã cập nhật hồ sơ trên máy chủ nhưng thiết bị chưa tải lại được danh sách. Hãy bấm đồng bộ/tải lại để xem kết quả mới nhất.');
     renderDailyReport();
     const date=$('dailyReportDate')?.value||localDateKey();
     const censusDate=$('censusDailyEventsDate')?.value||date;
@@ -1176,9 +1188,10 @@ async function deleteDailyEvent(personId,eventId){
         if(zone)renderCensusDailyEvents('zone',zone,censusDate);
       }
     }
-    alert('Đã xóa diễn biến. Hồ sơ đối tượng vẫn được giữ nguyên.');
+    alert('Đã xóa diễn biến và xác nhận cập nhật từ máy chủ. Hồ sơ đối tượng vẫn được giữ nguyên.');
   }catch(error){
-    alert('Chưa xóa được diễn biến trên hệ thống. Vui lòng thử lại hoặc kiểm tra quyền ADMIN.\\n'+(error?.message||error));
+    console.error('Lỗi xóa diễn biến:',error);
+    alert('Chưa thể xác nhận xóa diễn biến trên hệ thống.\n'+(error?.message||error));
   }
 }
 
@@ -2137,7 +2150,7 @@ function renderCensusDailyEvents(scope,key,date){
 function showCensusDailyEvents(scope,key){renderCensusDailyEvents(scope,key,localDateKey());}
 
 function censusStatsHtml(list,n,zoneKey=''){const active=list.filter(p=>isCurrentlyManaged(p));const scope=zoneKey?'zone':'house';const scopeValue=zoneKey||n;const tile=(label,count,key)=>`<button type="button" class="census-mini" style="border:0;cursor:pointer;font:inherit" onclick="${zoneKey?`filterCensusZone('${zoneKey}','${key}')`:`filterCensusHouse(${n},'${key}')`}"><span>${label}</span><b>${count}</b></button>`;return `<div class="census-stats">${tile('Tổng đang quản lý',active.length,'all')}${tile('Nam',active.filter(p=>p.gioitinh==='Nam').length,'male')}${tile('Nữ',active.filter(p=>p.gioitinh==='Nữ').length,'female')}${tile('Từ 60 tuổi trở lên',active.filter(p=>censusAge(p)>=60).length,'over60')}${tile('Dưới 60 tuổi',active.filter(p=>censusAge(p)!==null&&censusAge(p)<60).length,'under60')}${tile('Khuyết tật',active.filter(p=>p.khuyettat==='Có').length,'disabled')}<button type="button" class="census-mini" style="border:0;cursor:pointer;font:inherit" onclick="showCensusDailyEvents('${scope}','${scopeValue}')"><span>Ghi nhận diễn biến trong ngày</span><b>${countCensusDailyEvents(scope,scopeValue)}</b></button>${tile('Tâm thần',active.filter(p=>p.thuocTT).length,'mental')}${tile('Lịch tái khám hôm nay',reviewCountToday(active),'review')}</div>`;}
-function censusPeopleHtml(list){list=sortPeopleByName(list);return list.length?list.map(p=>{const today=localDateKeyReview();const todayReviews=personReviewHistory(p).filter(item=>String(item.date||'').slice(0,10)===today);const reviewText=todayReviews.length?todayReviews.map(item=>formatDateVN(String(item.date||'').slice(0,10))).join(', '):formatDateVN(p.ngayTaiKham)||'Chưa có lịch';const reviewActions=isAdmin()?todayReviews.map((item,n)=>item.id!==undefined&&item.id!==null&&String(item.id).trim()!==''?`<div style="margin:5px 0 5px 10px"><span>Lượt ${n+1} (${esc(formatDateVN(String(item.date||'').slice(0,10)))}):</span> <button type="button" class="btn blue" onclick="editPersonReview('${String(p.id).replace(/'/g,"\\'")}','${String(item.id).replace(/'/g,"\\'")}',${Number(String(p.nha||'').replace(/\\D/g,''))||0})">✎ Sửa lượt khám</button> <button type="button" class="btn red" onclick="deletePersonReview('${String(p.id).replace(/'/g,"\\'")}','${String(item.id).replace(/'/g,"\\'")}',${Number(String(p.nha||'').replace(/\\D/g,''))||0})">🗑 Xóa lượt khám</button></div>`:'').join(''):'';return `<div class="census-person"><b>${esc(p.ten||'')}</b> — Mã: ${esc(p.ma||'')}<br><span>Giới tính: ${esc(p.gioitinh||'Chưa cập nhật')} · Năm sinh: ${esc(p.namsinh||'Chưa cập nhật')}</span><br><span>Trạng thái: ${esc(p.trangthai||'Đang quản lý')} · Khám đột xuất: ${(p.khamDotXuat||[]).length} lượt</span><br><span><b>Lịch tái khám hôm nay:</b> ${esc(reviewText)}</span>${reviewActions?`<br>${reviewActions}`:''}<br><button class="btn blue" onclick="viewPerson('${String(p.id).replace(/'/g,"\\'")}')">Xem hồ sơ</button> <button class="btn purple" onclick="openTransfer('${String(p.id).replace(/'/g,"\\'")}')">↔ Chuyển vị trí</button>${isAdmin()?` <button class="btn red" onclick="delPerson('${String(p.id).replace(/'/g,"\\'")}')">Xóa hồ sơ</button>`:''}</div>`}).join(''):'<div class="notice">Chưa có đối tượng tại vị trí này.</div>';}
+function censusPeopleHtml(list){list=sortPeopleByName(list);return list.length?list.map(p=>{const today=localDateKeyReview();const todayReviewsRaw=personReviewHistory(p).filter(item=>String(item.date||'').slice(0,10)===today);const todayReviews=[...new Map(todayReviewsRaw.map(item=>[String(item.date||'').slice(0,10),item])).values()];const reviewText=todayReviews.length?formatDateVN(today):formatDateVN(p.ngayTaiKham)||'Chưa có lịch';const reviewActions=isAdmin()?todayReviews.map((item,n)=>item.id!==undefined&&item.id!==null&&String(item.id).trim()!==''?`<div style="margin:5px 0 5px 10px"><span>Lượt ${n+1} (${esc(formatDateVN(String(item.date||'').slice(0,10)))}):</span> <button type="button" class="btn blue" onclick="editPersonReview('${String(p.id).replace(/'/g,"\\'")}','${String(item.id).replace(/'/g,"\\'")}',${Number(String(p.nha||'').replace(/\\D/g,''))||0})">✎ Sửa lượt khám</button> <button type="button" class="btn red" onclick="deletePersonReview('${String(p.id).replace(/'/g,"\\'")}','${String(item.id).replace(/'/g,"\\'")}',${Number(String(p.nha||'').replace(/\\D/g,''))||0})">🗑 Xóa lượt khám</button></div>`:'').join(''):'';return `<div class="census-person"><b>${esc(p.ten||'')}</b> — Mã: ${esc(p.ma||'')}<br><span>Giới tính: ${esc(p.gioitinh||'Chưa cập nhật')} · Năm sinh: ${esc(p.namsinh||'Chưa cập nhật')}</span><br><span>Trạng thái: ${esc(p.trangthai||'Đang quản lý')} · Khám đột xuất: ${(p.khamDotXuat||[]).length} lượt</span><br><span><b>Lịch tái khám hôm nay:</b> ${esc(reviewText)}</span>${reviewActions?`<br>${reviewActions}`:''}<br><button class="btn blue" onclick="viewPerson('${String(p.id).replace(/'/g,"\\'")}')">Xem hồ sơ</button> <button class="btn purple" onclick="openTransfer('${String(p.id).replace(/'/g,"\\'")}')">↔ Chuyển vị trí</button>${isAdmin()?` <button class="btn red" onclick="delPerson('${String(p.id).replace(/'/g,"\\'")}')">Xóa hồ sơ</button>`:''}</div>`}).join(''):'<div class="notice">Chưa có đối tượng tại vị trí này.</div>';}
 let censusHouseFilter='all';
 let censusHouseListVisible=false;
 let censusDxSearchOpen=false;
@@ -3140,11 +3153,11 @@ window.addEventListener('focus',refreshSharedDataOnReturn);
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible') refreshSharedDataOnReturn();
 });
-// Thiết bị đang mở phần mềm cũng tự kiểm tra dữ liệu mới theo chu kỳ.
+// Thiết bị đang mở phần mềm tự kiểm tra dữ liệu mới mỗi 30 giây.
 // Trình duyệt di động có thể tạm dừng bộ đếm; visibilitychange sẽ đồng bộ khi mở lại.
 setInterval(()=>{
   if(document.visibilityState==='visible') refreshSharedDataOnReturn();
-},60000);
+},30000);
 window.addEventListener('pageshow',()=>{loadDutyRosterFromCloud();if($('dutyPanel')?.style.display!=='none')loadHandoverHistory();});
 
 const MEAL_STORAGE_KEY='btxh_meal_today_v1';
