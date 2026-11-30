@@ -2192,28 +2192,39 @@ function updatePresentExportHouses(){
   const zone=$('presentExportZone')?.value,house=$('presentExportHouse');
   if(!house)return;
   const houses=zone==='elderly'?[1,2,3,4]:zone==='homeless'?[5,6,7,8,9]:zone==='mental'?[10,11]:[];
-  house.innerHTML=houses.length?'<option value="">-- Chọn Nhà --</option>'+houses.map(n=>`<option value="${n}">Nhà ${n}</option>`).join(''):'<option value="">-- Chọn Khu trước --</option>';
+  house.innerHTML=houses.length?'<option value="">-- Chọn Nhà --</option><option value="all">Toàn bộ Khu</option>'+houses.map(n=>`<option value="${n}">Nhà ${n}</option>`).join(''):'<option value="">-- Chọn Khu trước --</option>';
   house.disabled=!houses.length;
 }
 function exportPresentSelectedHouse(){
   if(!isAdmin()){alert('Chỉ ADMIN được chọn Khu và Nhà để xuất danh sách.');return;}
-  const zone=$('presentExportZone')?.value,houseNumber=Number($('presentExportHouse')?.value||0);
-  const valid=zone==='elderly'?[1,2,3,4]:zone==='homeless'?[5,6,7,8,9]:zone==='mental'?[10,11]:[];
-  if(!zone){alert('Vui lòng chọn Khu.');return;}
-  if(!valid.includes(houseNumber)){alert('Vui lòng chọn Nhà thuộc Khu đã chọn.');return;}
+  const zone=$('presentExportZone')?.value,selected=$('presentExportHouse')?.value;
+  const zones={elderly:{houses:[1,2,3,4],label:'Khu I – Người cao tuổi'},homeless:{houses:[5,6,7,8,9],label:'Khu II – Người lang thang'},mental:{houses:[10,11],label:'Khu III – Người bệnh tâm thần'}};
+  if(!zone||!zones[zone]){alert('Vui lòng chọn Khu.');return;}
+  if(selected==='all'){exportPresentPeople('zone',zone);return;}
+  const houseNumber=Number(selected);
+  if(!zones[zone].houses.includes(houseNumber)){alert('Vui lòng chọn Toàn bộ Khu hoặc một Nhà thuộc Khu đã chọn.');return;}
   exportPresentPeople('house',houseNumber);
 }
 async function exportPresentPeople(scope='house',houseNumber=null){
-  if(!Number.isInteger(Number(houseNumber))||!canExportPresentHouse(Number(houseNumber))){alert('Bạn không có quyền xuất danh sách của Nhà này.');return;}
+  const zones={elderly:{houses:[1,2,3,4],label:'Khu I – Người cao tuổi'},homeless:{houses:[5,6,7,8,9],label:'Khu II – Người lang thang'},mental:{houses:[10,11],label:'Khu III – Người bệnh tâm thần'}};
+  let exportLabel='',allowedHouses=[];
+  if(scope==='zone'){
+    if(!isAdmin()){alert('Chỉ ADMIN được xuất danh sách toàn Khu.');return;}
+    const zone=zones[houseNumber];if(!zone){alert('Khu được chọn không hợp lệ.');return;}
+    exportLabel=zone.label;allowedHouses=zone.houses;
+  }else{
+    if(!Number.isInteger(Number(houseNumber))||!canExportPresentHouse(Number(houseNumber))){alert('Bạn không có quyền xuất danh sách của Nhà này.');return;}
+    exportLabel='Nhà '+Number(houseNumber);allowedHouses=[Number(houseNumber)];
+  }
   if(!window.ExcelJS){alert('Chưa tải được thư viện Excel. Vui lòng kiểm tra kết nối mạng rồi thử lại.');return;}
-  const houseName='Nhà '+Number(houseNumber);
-  let rows=people.filter(p=>isCurrentlyManaged(p)&&currentLocation(p)==='Khu'&&normalizeHouseScope(p.nha)===normalizeHouseScope(houseName));
+  const allowedScopes=allowedHouses.map(n=>normalizeHouseScope('Nhà '+n));
+  let rows=people.filter(p=>isCurrentlyManaged(p)&&currentLocation(p)==='Khu'&&allowedScopes.includes(normalizeHouseScope(p.nha)));
   rows.sort((a,b)=>String(a.ten||'').localeCompare(String(b.ten||''),'vi',{sensitivity:'base'}));
   const wb=new ExcelJS.Workbook();wb.creator='Trung tâm Bảo trợ Xã hội Tân Hiệp';wb.created=new Date();
   const ws=wb.addWorksheet('Danh sách hiện diện');
   ws.mergeCells('A1:C1');ws.getCell('A1').value='DANH SÁCH ĐỐI TƯỢNG ĐANG HIỆN DIỆN';
   ws.getCell('A1').font={bold:true,size:16,color:{argb:'FF1F3B4D'}};ws.getCell('A1').alignment={horizontal:'center',vertical:'middle'};ws.getRow(1).height=28;
-  ws.mergeCells('A2:C2');ws.getCell('A2').value=houseName.toLocaleUpperCase('vi-VN')+'  ·  Ngày xuất: '+new Date().toLocaleDateString('vi-VN');
+  ws.mergeCells('A2:C2');ws.getCell('A2').value=exportLabel.toLocaleUpperCase('vi-VN')+'  ·  Ngày xuất: '+new Date().toLocaleDateString('vi-VN');
   ws.getCell('A2').font={italic:true,size:11,color:{argb:'FF526170'}};ws.getCell('A2').alignment={horizontal:'center'};
   ws.addRow(['Họ và tên','Năm sinh','Địa chỉ']);
   const header=ws.getRow(3);header.font={bold:true,color:{argb:'FFFFFFFF'}};header.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF2C3E50'}};header.alignment={horizontal:'center',vertical:'middle'};header.height=22;
@@ -2222,9 +2233,9 @@ async function exportPresentPeople(scope='house',houseNumber=null){
   ws.getColumn(2).alignment={horizontal:'center',vertical:'middle'};
   const buffer=await wb.xlsx.writeBuffer();const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;
-  const stamp=new Date().toISOString().slice(0,10).replace(/-/g,'');a.download='Danh_sach_hien_dien_Nha_'+Number(houseNumber)+'_'+stamp+'.xlsx';
+  const stamp=new Date().toISOString().slice(0,10).replace(/-/g,'');const safeLabel=scope==='zone'?'Khu_'+(houseNumber==='elderly'?'I':houseNumber==='homeless'?'II':'III'):'Nha_'+Number(houseNumber);a.download='Danh_sach_hien_dien_'+safeLabel+'_'+stamp+'.xlsx';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
-  alert('Đã tạo danh sách '+houseName+' gồm '+rows.length+' đối tượng đang hiện diện.');
+  alert('Đã tạo danh sách '+exportLabel+' gồm '+rows.length+' đối tượng đang hiện diện.');
 }
 
 function personReviewHistory(p){
