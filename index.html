@@ -1216,7 +1216,16 @@ let dailyReportFilter='';
 function selectDailyReportDetail(filter){dailyReportFilter=filter;renderDailyReport();const el=$('dailyDetailSection');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'});}
 function renderDailyReport(){
   const date=$('dailyReportDate')?.value||localDateKey();
-  const events=allDailyEvents().filter(e=>(e.date||localDateKey(e.dateTime))===date);
+  // Gộp diễn biến hồ sơ và lượt khám đột xuất theo NGÀY PHÁT SINH thực tế.
+  // Lượt khám được lưu ở bảng kham_dot_xuat riêng, nên phải đọc từ cache đã tải cùng hồ sơ.
+  const storedEvents=allDailyEvents().filter(e=>(e.date||localDateKey(e.dateTime))===date);
+  const emergencyEvents=people.flatMap(p=>(p.khamDotXuat||[]).map(d=>{
+    const dt=parseDxDate(d.dateTime); if(!dt||localDateKey(dt)!==date)return null;
+    const action=decodeDxAction(d.action||'');
+    const destination=/trạm xá|trạm y tế|phòng y tế|y tế/i.test(action.base||'')?'Trạm xá / Phòng Y tế':(action.base||'Theo dõi y tế');
+    return {id:'dx-'+String(d.id||''),type:'emergency',title:'Khám đột xuất — '+destination,personId:String(p.id),ma:p.ma||'',ten:p.ten||'',from:dailyPlace(p),to:destination,reason:d.reason||'',dateTime:dt.toISOString(),by:'Lượt khám đột xuất'};
+  }).filter(Boolean));
+  const events=[...storedEvents,...emergencyEvents].sort((a,b)=>String(a.dateTime||'').localeCompare(String(b.dateTime||'')));
   const transfers=events.filter(e=>e.type==='transfer').length;
   const increaseEvents=events.filter(e=>e.type==='increase'||/tăng quân số|tiếp nhận|hồ sơ mới/i.test((e.title||'')+' '+(e.reason||'')));
   // Xác định phạm vi ngay trong báo cáo; scopePeople chỉ là biến cục bộ của renderDashboard.
@@ -1248,17 +1257,24 @@ function renderDailyReport(){
   const zoneForHouse=n=>{const x=Number(String(n||'').replace(/\\D/g,''));if(x>=1&&x<=4)return 'I';if(x>=5&&x<=9)return 'II';if(x>=10&&x<=11)return 'III';return '';};
   const zoneList=z=>allPeople.filter(p=>String(p.nha||'').startsWith('Nhà ')&&getZoneForHouse(p.nha)===z&&currentLocation(p)!=='Phòng Y tế'&&currentLocation(p)!=='Bệnh viện');
   const tableRows=[
-    row('Tổng số',active),
-    row('Hiện diện',presentForCensus),
-    row('Khu I',khu1People),
-    row('Khu II',khu2People),
-    row('Khu III',khu3People),
-    row('Y tế',healthPeople),
-    row('Bệnh viện',hospitalPeople),
-    row('Người cao tuổi',active.filter(ageOver60)),
+    row('Tổng số',active), row('Hiện diện',presentForCensus), row('Khu I',khu1People),
+    row('Khu II',khu2People), row('Khu III',khu3People), row('Y tế',healthPeople),
+    row('Bệnh viện',hospitalPeople), row('Người cao tuổi',active.filter(ageOver60)),
     row('Khuyết tật',active.filter(p=>p.khuyettat==='Có'))
   ];
-  const censusTable=`<div class="census-report-wrap"><table class="census-report"><thead><tr><th rowspan="2">STT</th><th rowspan="2">NỘI DUNG</th><th rowspan="2">TỔNG SỐ</th><th colspan="2">GIỚI TÍNH</th><th rowspan="2">Từ 60 tuổi trở lên</th><th rowspan="2">GHI CHÚ</th></tr><tr><th>NAM</th><th>NỮ</th></tr></thead><tbody>${tableRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.label)}</td><td>${r.total}</td><td>${r.male||''}</td><td>${r.female||''}</td><td>${r.label==='Người cao tuổi'?'':(r.over60||'')}</td><td></td></tr>`).join('')}</tbody></table></div>`;
+  // Ghi chú theo đúng phạm vi hàng báo cáo: chỉ hiện khi có diễn biến thuộc hàng đó.
+  const eventMatchesRow=(e,label)=>{
+    const hay=[e.from||'',e.to||'',e.title||'',e.reason||''].join(' ').toLowerCase();
+    if(label==='Tổng số'||label==='Hiện diện')return true;
+    if(label==='Khu I')return /nhà [1-4](?:\b|[^0-9])|khu i\b/.test(hay);
+    if(label==='Khu II')return /nhà [5-9](?:\b|[^0-9])|khu ii\b/.test(hay);
+    if(label==='Khu III')return /nhà 1[01](?:\b|[^0-9])|khu iii\b/.test(hay);
+    if(label==='Y tế')return /y tế|trạm xá|trạm y tế/.test(hay);
+    if(label==='Bệnh viện')return /bệnh viện/.test(hay);
+    return false;
+  };
+  const noteForRow=label=>events.filter(e=>eventMatchesRow(e,label)).map(e=>`${e.ten||'Đối tượng'}: ${e.title||'Diễn biến hồ sơ'}${e.from?' ('+e.from:''}${e.to?(e.from?' → ':' (')+e.to:''}${e.from||e.to?')':''}${e.reason?' — '+e.reason:''}`).join('; ');
+  const censusTable=`<div class="census-report-wrap"><table class="census-report"><thead><tr><th rowspan="2">STT</th><th rowspan="2">NỘI DUNG</th><th rowspan="2">TỔNG SỐ</th><th colspan="2">GIỚI TÍNH</th><th rowspan="2">Từ 60 tuổi trở lên</th><th rowspan="2">GHI CHÚ</th></tr><tr><th>NAM</th><th>NỮ</th></tr></thead><tbody>${tableRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.label)}</td><td>${r.total}</td><td>${r.male||''}</td><td>${r.female||''}</td><td>${r.label==='Người cao tuổi'?'':(r.over60||'')}</td><td>${esc(noteForRow(r.label))}</td></tr>`).join('')}</tbody></table></div>`;
   const stat=(label,n,filter)=>`<button type="button" class="daily-report-stat" onclick="selectDailyReportDetail('${filter}')" title="Nhấp để xem danh sách chi tiết"><span>${label}</span><b>${n}</b><small style="display:block;margin-top:4px;color:#347f99">Nhấp để xem chi tiết</small></button>`;
   const cards=`<div class="daily-report-stats">
     ${stat('Tổng số',active.length,'active')}
@@ -1298,7 +1314,7 @@ function renderDailyReport(){
     }
     else if(dailyReportFilter==='status')list=statusEvents;
     detail=list.length?list.map(e=>{
-      const cls=e.type==='increase'?'increase':e.type==='decrease'?'decrease':e.type==='transfer'?'transfer':'';
+      const cls=e.type==='increase'?'increase':e.type==='decrease'?'decrease':(e.type==='transfer'||e.type==='emergency')?'transfer':'';
       return `<article class="daily-event ${cls}">
         <div><b>${esc(e.title||'Diễn biến hồ sơ')}</b></div>
         <div class="movement">${esc(e.ten||'Chưa có họ tên')} — Mã ĐT: ${esc(e.ma||'Chưa có mã')}</div>
@@ -1306,7 +1322,7 @@ function renderDailyReport(){
         ${e.to?`<div><b>Đến / trạng thái:</b> ${esc(e.to)}</div>`:''}
         ${e.reason?`<div><b>Lý do / ghi chú:</b> ${esc(e.reason)}</div>`:''}
         <div class="meta">Thời gian ghi nhận: ${esc(fmt(e.dateTime))} · Người ghi nhận: ${esc(e.by||'Không lưu thông tin')}</div>
-        <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:7px"><button class="btn blue" onclick="viewPerson('${String(e.personId).replace(/'/g,"\\'")}')">Xem hồ sơ đầy đủ</button>${isAdmin()?`<button class="btn red" onclick="deleteDailyEvent('${String(e.personId)}','${String(e.id||'')}')">Xóa diễn biến</button>`:''}</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:7px"><button class="btn blue" onclick="viewPerson('${String(e.personId).replace(/'/g,"\\'")}')">Xem hồ sơ đầy đủ</button>${isAdmin()&&e.type!=='emergency'?`<button class="btn red" onclick="deleteDailyEvent('${String(e.personId)}','${String(e.id||'')}')">Xóa diễn biến</button>`:''}</div>
       </article>`;
     }).join(''):'<div class="notice">Chưa có dữ liệu thuộc mục này trong ngày đã chọn. Lịch sử chỉ hiển thị các diễn biến đã được ghi nhận trên hệ thống.</div>';
   }
@@ -2035,6 +2051,11 @@ function censusMovementNoteForHouse(houseName,date){
   const name=String(e.ten||person?.ten||'Chưa rõ tên').trim();
   const year=String(e.namsinh||person?.namsinh||'').trim();
   const who=name+(year?' '+year:'');
+  // Ẩn riêng hai ghi chú chuyển Nhà 4 -> Nhà 9/8 đã được người dùng yêu cầu bỏ khỏi báo cáo.
+  // Chỉ ẩn trên báo cáo quân số; không xóa lịch sử chuyển vị trí hay hồ sơ gốc.
+  const reportOnlyHiddenMovements=new Set(['le tan minh anh|1964','doan van anh|1956']);
+  const reportPersonKey=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/\s+/g,' ').trim()+'|'+year;
+  if(reportOnlyHiddenMovements.has(reportPersonKey))continue;
   const from=String(e.from||''),to=String(e.to||'');
   const isHomeReturn=/hồi gia/i.test((e.title||'')+' '+to);
   if(isHomeReturn&&fromNo===houseNo){notes.push('Hồi gia '+who);continue;}
