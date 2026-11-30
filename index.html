@@ -913,16 +913,16 @@ async function loadPeople(options={}){
     notice.style.display='block';
   }
   try{
-    // Tải hồ sơ theo lô nhỏ và dùng keyset pagination (id > khóa cuối),
-    // tránh truy vấn lớn/offset sâu làm Supabase trả HTTP 500 / 57014 timeout.
+    // Tải trực tiếp từ bảng gốc so_tay_suc_khoe theo lô nhỏ và dùng keyset pagination (id > khóa cuối).
+    // Tránh view tổng hợp so_tay_suc_khoe_tom_tat vốn có thể chạy truy vấn nặng và gây statement timeout.
     // Không tải lịch khám đồng thời vì điều đó làm tăng tải cơ sở dữ liệu lúc đăng nhập.
     const rows=[]; const pageSize=100; let lastId=null;
     while(true){
       const filter=lastId===null?'':`&id=gt.${encodeURIComponent(lastId)}`;
-      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data&order=id.asc&limit=${pageSize}${filter}`);
+      const r=await api(`so_tay_suc_khoe?select=id,data&order=id.asc&limit=${pageSize}${filter}`);
       if(!r.ok){
         const detail=await r.text();
-        throw new Error('Không tải được danh sách hồ sơ (HTTP '+r.status+'): '+detail);
+        throw new Error('Không tải được danh sách hồ sơ từ bảng gốc (HTTP '+r.status+'): '+detail);
       }
       const page=await r.json();
       if(!Array.isArray(page))throw new Error('Dữ liệu danh sách từ Supabase không đúng định dạng.');
