@@ -2166,14 +2166,23 @@ function censusEventTouchesScope(e,scope,key){
  const houses=key==='elderly'?[1,2,3,4]:key==='homeless'?[5,6,7,8,9]:key==='mental'?[10,11]:[];
  return houses.includes(fromNo)||houses.includes(toNo);
 }
-function countCensusDailyEvents(scope,key,date=localDateKey()){
+function censusDailyEventsForScope(scope,key,date=localDateKey()){
  const ids=new Set(censusEventPeople(scope,key).map(p=>String(p.id)));
- return allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===String(date)&&
-  (ids.has(String(e.personId))||censusEventTouchesScope(e,scope,key))).length;
+ // Đồng bộ cùng một nguồn sự kiện cho số đếm và danh sách chi tiết.
+ const stored=allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===String(date));
+ const emergency=people.flatMap(p=>(p.khamDotXuat||[]).map(d=>{
+  const dt=parseDxDate(d.dateTime);if(!dt||localDateKey(dt)!==String(date))return null;
+  const action=decodeDxAction(d.action||'');
+  const destination=/trạm xá|trạm y tế|phòng y tế|y tế/i.test(action.base||'')?'Trạm xá / Phòng Y tế':(action.base||'Theo dõi y tế');
+  return {id:'dx-'+String(d.id||''),type:'emergency',title:'Khám đột xuất — '+destination,personId:String(p.id),ma:p.ma||'',ten:p.ten||'',from:dailyPlace(p),to:destination,reason:d.reason||'',dateTime:dt.toISOString(),by:'Lượt khám đột xuất',date:String(date)};
+ }).filter(Boolean));
+ return [...stored,...emergency].filter(e=>ids.has(String(e.personId))||censusEventTouchesScope(e,scope,key));
+}
+function countCensusDailyEvents(scope,key,date=localDateKey()){
+ return censusDailyEventsForScope(scope,key,date).length;
 }
 function renderCensusDailyEvents(scope,key,date){
- const ids=new Set(censusEventPeople(scope,key).map(p=>String(p.id)));
- const events=allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===date&&ids.has(String(e.personId)));
+ const events=censusDailyEventsForScope(scope,key,date);
  const title=scope==='house'?'Nhà '+String(key).replace(/^Nhà\s*/i,''):censusZoneName(key);
  const html=events.length?events.map(e=>`<article class="daily-event ${e.type==='increase'?'increase':e.type==='decrease'?'decrease':e.type==='transfer'?'transfer':''}"><div><b>${esc(e.title||'Diễn biến hồ sơ')}</b></div><div class="movement">${esc(e.ten||'Chưa có họ tên')} — Mã ĐT: ${esc(e.ma||'')}</div>${e.from?`<div><b>Từ:</b> ${esc(e.from)}</div>`:''}${e.to?`<div><b>Đến / trạng thái:</b> ${esc(e.to)}</div>`:''}${e.reason?`<div><b>Lý do / ghi chú:</b> ${esc(e.reason)}</div>`:''}<div class="meta">${esc(e.dateTime?new Date(e.dateTime).toLocaleString('vi-VN'):'')} · Người ghi nhận: ${esc(e.by||'')}</div><button class="btn blue" onclick="viewPerson('${String(e.personId).replace(/'/g,"\\'")}')">Xem hồ sơ</button>${isAdmin()?` <button class="btn red" onclick="deleteDailyEvent('${String(e.personId)}','${String(e.id||'')}')">Xóa diễn biến</button>`:''}</article>`).join(''):'<div class="notice">Không có diễn biến được ghi nhận cho ngày đã chọn tại mục này.</div>';
  let host=document.getElementById('censusDailyEventsPanel');
