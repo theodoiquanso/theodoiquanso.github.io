@@ -901,72 +901,62 @@ function showCloudError(err){console.error(err);alert('Không thể thực hiệ
 async function loadPeople(options={}){
   const renderUI=options.renderUI!==false;
   if(!(managerSession?.access_token && managerPermission && managerPermission.trang_thai===true)){people=[];return false;}
-  // Supabase là nguồn dữ liệu chính thức duy nhất. Cache trên thiết bị chỉ là bản dự phòng,
-  // tuyệt đối không nạp cache vào dashboard vì mỗi máy có thể đang giữ một phiên bản khác nhau.
   const cacheKey='btxh_people_cache_v3_'+String(managerSession?.user?.id||'');
-  const hadServerData=Array.isArray(people)&&people.length>0;
-  const notice=$('authNotice');
-  if(notice && renderUI){
-    notice.textContent=hadServerData
-      ?'Đang kiểm tra và đồng bộ dữ liệu mới nhất từ máy chủ…'
-      :'Đang tải dữ liệu chính thức từ máy chủ…';
-    notice.style.display='block';
-  }
+  let cachedPeople=[];
   try{
-    // Tải trực tiếp từ bảng gốc so_tay_suc_khoe theo lô nhỏ và dùng keyset pagination (id > khóa cuối).
-    // Tránh view tổng hợp so_tay_suc_khoe_tom_tat vốn có thể chạy truy vấn nặng và gây statement timeout.
-    // Không tải lịch khám đồng thời vì điều đó làm tăng tải cơ sở dữ liệu lúc đăng nhập.
-    const rows=[]; const pageSize=100; let lastId=null;
+    let cached=localStorage.getItem(cacheKey);
+    if(!cached){
+      const oldKey='btxh_people_cache_'+String(managerSession?.user?.id||'');
+      cached=sessionStorage.getItem(oldKey);
+      if(cached){try{localStorage.setItem(cacheKey,cached)}catch(_){}}
+    }
+    if(cached){const parsed=JSON.parse(cached);if(Array.isArray(parsed))cachedPeople=parsed;}
+  }catch(e){console.warn('Không đọc được dữ liệu dự phòng:',e)}
+  // Cache chỉ dùng để tránh màn hình 0 khi máy chủ đang lỗi; không coi là dữ liệu đã đồng bộ.
+  if(!people.length&&cachedPeople.length){people=sortPeopleByName(cachedPeople);if(renderUI&&!document.querySelector('.modal.show'))render();}
+  const hadData=Array.isArray(people)&&people.length>0;
+  const notice=$('authNotice');
+  if(notice&&renderUI){notice.textContent=hadData?'Đang kiểm tra dữ liệu mới nhất từ máy chủ…':'Đang tải danh sách hồ sơ từ máy chủ…';notice.style.display='block';}
+  try{
+    // Dùng lại VIEW mà cấu trúc lưu/truy vấn hồ sơ hiện tại của ứng dụng đang sử dụng.
+    // Phân trang theo ID, tránh OFFSET lớn; không đọc bảng gốc chưa xác minh có dữ liệu/đúng quyền.
+    const rows=[];const pageSize=100;let lastId=null;
     while(true){
       const filter=lastId===null?'':`&id=gt.${encodeURIComponent(lastId)}`;
-      const r=await api(`so_tay_suc_khoe?select=id,data&order=id.asc&limit=${pageSize}${filter}`);
-      if(!r.ok){
-        const detail=await r.text();
-        throw new Error('Không tải được danh sách hồ sơ từ bảng gốc (HTTP '+r.status+'): '+detail);
-      }
+      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data,updated_at&order=id.asc&limit=${pageSize}${filter}`);
+      if(!r.ok)throw new Error('Không tải được danh sách hồ sơ (HTTP '+r.status+'): '+await r.text());
       const page=await r.json();
       if(!Array.isArray(page))throw new Error('Dữ liệu danh sách từ Supabase không đúng định dạng.');
       rows.push(...page);
       if(page.length<pageSize)break;
       const nextId=page[page.length-1]?.id;
-      if(nextId===undefined||nextId===null||String(nextId)===String(lastId))
-        throw new Error('Không thể tiếp tục phân trang danh sách hồ sơ từ Supabase.');
+      if(nextId===undefined||nextId===null||String(nextId)===String(lastId))throw new Error('Không thể tiếp tục phân trang danh sách hồ sơ.');
       lastId=nextId;
     }
+    // Không để một phản hồi rỗng bất thường xóa sạch số liệu đã biết trên giao diện.
+    if(rows.length===0&&(hadData||cachedPeople.length)){
+      if(notice){notice.textContent='Máy chủ trả về danh sách rỗng bất thường. Đang giữ dữ liệu dự phòng trên thiết bị; chưa xác nhận dữ liệu mới. Vui lòng kiểm tra Supabase/RLS trước khi thao tác.';notice.style.display='block';}
+      if(renderUI&&!document.querySelector('.modal.show'))render();
+      return false;
+    }
     const oldById=new Map(people.map(p=>[String(p.id),p]));
-    // Chỉ tải lịch khám sau khi danh sách hồ sơ đã tải xong, giảm tải đồng thời lên Supabase.
-    let dxMap=null;
-    try{dxMap=await loadDx();}catch(dxError){console.warn('Không tải được lịch khám đột xuất:',dxError);}
+    let dxMap=null;try{dxMap=await loadDx();}catch(dxError){console.warn('Không tải được lịch khám đột xuất:',dxError);}
     const freshPeople=sortPeopleByName(rows.map(x=>{
-      const item=Object.assign({id:x.id},x.data||{});
-      const previous=oldById.get(String(x.id));
-      // Ảnh cũ chỉ được giữ tạm khi cùng hồ sơ chưa có ảnh trong dữ liệu tóm tắt.
-      if(previous && Object.prototype.hasOwnProperty.call(previous,'photo')) item.photo=previous.photo;
-      // Chỉ ghép lịch khám sau khi đã có danh sách hồ sơ mới từ máy chủ.
-      if(dxMap) item.khamDotXuat=dxMap[String(x.id)]||[];
+      const item=Object.assign({id:x.id},x.data||{});const previous=oldById.get(String(x.id));
+      if(previous&&Object.prototype.hasOwnProperty.call(previous,'photo'))item.photo=previous.photo;
+      if(dxMap)item.khamDotXuat=dxMap[String(x.id)]||[];
       return item;
     }));
-    // Chỉ thay dữ liệu đang hiển thị sau khi đã tải xong toàn bộ các trang từ máy chủ.
     people=freshPeople;
     try{localStorage.setItem(cacheKey,JSON.stringify(people));}catch(e){console.warn('Không lưu được dữ liệu tạm:',e)}
-    // Không dựng lại giao diện khi người dùng đang nhập/sửa; render() sẽ đóng/ghi đè trạng thái biểu mẫu.
-    const userIsEditing = !!document.querySelector('.modal.show') || !!document.activeElement?.closest('#personForm, #loginModal, form');
-    if(renderUI && !userIsEditing) render();
-    if(notice){
-      notice.textContent='Đã xác nhận đồng bộ từ máy chủ lúc '+new Date().toLocaleTimeString('vi-VN')+'. Tổng hồ sơ: '+people.length+'.'+(dxMap?'':' Chưa tải được lịch khám đột xuất; vui lòng kiểm tra kết nối.');
-      notice.style.display='block';
-    }
+    const userIsEditing=!!document.querySelector('.modal.show')||!!document.activeElement?.closest('#personForm, #loginModal, form');
+    if(renderUI&&!userIsEditing)render();
+    if(notice){notice.textContent='Đã tải dữ liệu từ máy chủ lúc '+new Date().toLocaleTimeString('vi-VN')+'. Tổng hồ sơ: '+people.length+'.';notice.style.display='block';}
     return true;
   }catch(e){
     console.error('Không đồng bộ được danh sách hồ sơ từ Supabase:',e);
-    // Giữ nguyên dữ liệu đang có trong bộ nhớ để không phá thao tác hiện tại,
-    // nhưng không lấy cache riêng của thiết bị làm số liệu thay thế.
-    if(notice){
-      notice.textContent='CHƯA XÁC NHẬN ĐƯỢC DỮ LIỆU MỚI NHẤT TỪ MÁY CHỦ. '+(hadServerData?'Đang giữ nguyên dữ liệu đã tải trước đó trong phiên này. ':'Chưa có dữ liệu chính thức để hiển thị. ')+'Kiểm tra mạng/Supabase rồi thử đồng bộ lại.';
-      notice.style.display='block';
-    }
-    if(renderUI && !hadServerData && !document.querySelector('.modal.show')) render();
-    if(renderUI && !hadServerData && !notice) showCloudError(e);
+    if(notice){notice.textContent='CHƯA ĐỒNG BỘ ĐƯỢC DỮ LIỆU MÁY CHỦ. '+(hadData?'Đang giữ dữ liệu dự phòng đã có trên thiết bị. ':'Chưa có dữ liệu để hiển thị. ')+'Lỗi: '+(e.message||e);notice.style.display='block';}
+    if(renderUI&&!hadData&&!document.querySelector('.modal.show'))render();
     return false;
   }
 }
