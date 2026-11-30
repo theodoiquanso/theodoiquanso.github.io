@@ -912,25 +912,31 @@ async function loadPeople(options={}){
       :'Đang tải dữ liệu chính thức từ máy chủ…';
     notice.style.display='block';
   }
-  // Tải danh sách hồ sơ và lịch khám đột xuất đồng thời để giảm tổng thời gian chờ.
-  const dxPromise=loadDx().catch(dxError=>{
-    console.warn('Không tải được lịch khám đột xuất:',dxError);
-    return null;
-  });
   try{
-    // Phân trang đầy đủ, có thứ tự ổn định để các thiết bị đọc danh sách nhất quán hơn.
-    const rows=[]; const pageSize=1000; let offset=0;
+    // Tải hồ sơ theo lô nhỏ và dùng keyset pagination (id > khóa cuối),
+    // tránh truy vấn lớn/offset sâu làm Supabase trả HTTP 500 / 57014 timeout.
+    // Không tải lịch khám đồng thời vì điều đó làm tăng tải cơ sở dữ liệu lúc đăng nhập.
+    const rows=[]; const pageSize=100; let lastId=null;
     while(true){
-      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data,updated_at&order=id.asc&limit=${pageSize}&offset=${offset}`);
-      if(!r.ok)throw new Error('Không tải được danh sách hồ sơ (HTTP '+r.status+'): '+await r.text());
+      const filter=lastId===null?'':`&id=gt.${encodeURIComponent(lastId)}`;
+      const r=await api(`so_tay_suc_khoe_tom_tat?select=id,data&order=id.asc&limit=${pageSize}${filter}`);
+      if(!r.ok){
+        const detail=await r.text();
+        throw new Error('Không tải được danh sách hồ sơ (HTTP '+r.status+'): '+detail);
+      }
       const page=await r.json();
       if(!Array.isArray(page))throw new Error('Dữ liệu danh sách từ Supabase không đúng định dạng.');
       rows.push(...page);
       if(page.length<pageSize)break;
-      offset+=pageSize;
+      const nextId=page[page.length-1]?.id;
+      if(nextId===undefined||nextId===null||String(nextId)===String(lastId))
+        throw new Error('Không thể tiếp tục phân trang danh sách hồ sơ từ Supabase.');
+      lastId=nextId;
     }
     const oldById=new Map(people.map(p=>[String(p.id),p]));
-    const dxMap=await dxPromise;
+    // Chỉ tải lịch khám sau khi danh sách hồ sơ đã tải xong, giảm tải đồng thời lên Supabase.
+    let dxMap=null;
+    try{dxMap=await loadDx();}catch(dxError){console.warn('Không tải được lịch khám đột xuất:',dxError);}
     const freshPeople=sortPeopleByName(rows.map(x=>{
       const item=Object.assign({id:x.id},x.data||{});
       const previous=oldById.get(String(x.id));
