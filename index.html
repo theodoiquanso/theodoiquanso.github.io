@@ -2053,13 +2053,17 @@ function censusMovementNoteForHouse(houseName,date){
 function censusZoneReportRows(z,date=localDateKey()){
  const houses=censusZoneHouseNumbers(z);
  const atKhu=people.filter(p=>isCurrentlyManaged(p)&&currentLocation(p)==='Khu');
- const loose=atKhu.filter(p=>/cánh\\s*lẻ/i.test(String(p.nha||''))&&(
+ const reportNameKey=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/\s+/g,' ').trim();
+ // Phân loại riêng trên báo cáo: Nguyễn Văn Hậu (1971) thuộc dòng Cánh lẻ;
+ // hồ sơ gốc và quân số quản lý thực tế vẫn giữ nguyên Nhà 4.
+ const isReportCanhLeOverride=p=>z==='elderly'&&reportNameKey(p.ten)==='nguyen van hau'&&String(p.namsinh||'').trim()==='1971'&&censusZoneForHouse(p.nha)==='elderly';
+ const loose=atKhu.filter(p=>isReportCanhLeOverride(p)||(/cánh\\s*lẻ/i.test(String(p.nha||''))&&(
   String(p.khu||'').trim()===censusZoneName(z)||
   (z==='elderly'&&/người cao tuổi|khu\\s*i\\b/i.test(String(p.khu||'')))||
   (z==='homeless'&&/người lang thang|khu\\s*ii\\b/i.test(String(p.khu||'')))||
   (z==='mental'&&/bệnh tâm thần|khu\\s*iii\\b/i.test(String(p.khu||'')))
- ));
- const present=atKhu.filter(p=>censusZoneForHouse(p.nha)===z).concat(loose);
+ )));
+ const present=atKhu.filter(p=>censusZoneForHouse(p.nha)===z&&!loose.includes(p)).concat(loose);
  const ageOf=p=>censusAge(p);
  const count=(arr,gender,older)=>arr.filter(p=>p.gioitinh===gender&&ageOf(p)!==null&&(older?ageOf(p)>=60:ageOf(p)<60)).length;
  const rows=houses.map(n=>{
