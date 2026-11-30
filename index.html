@@ -2133,9 +2133,22 @@ function censusEventPeople(scope, key){
  const houses=key==='elderly'?[1,2,3,4]:key==='homeless'?[5,6,7,8,9]:key==='mental'?[10,11]:[];
  return roster.filter(p=>houses.includes(Number(String(p.nha||'').replace(/^Nhà\s*/i,''))));
 }
-function countCensusDailyEvents(scope,key){
+function censusEventTouchesScope(e,scope,key){
+ const houseNo=value=>{const m=String(value||'').match(/Nhà\s*(1[01]|[1-9])\b/i);return m?Number(m[1]):null;};
+ const fromNo=houseNo(e.from),toNo=houseNo(e.to);
+ if(scope==='house'){
+  const n=Number(String(key).replace(/\D/g,''));
+  // Tính cả diễn biến chuyển đi khỏi nhà: sau khi chuyển, đối tượng không còn
+  // nằm trong danh sách hiện diện của nhà cũ nhưng sự kiện vẫn thuộc nhà đó.
+  return fromNo===n||toNo===n;
+ }
+ const houses=key==='elderly'?[1,2,3,4]:key==='homeless'?[5,6,7,8,9]:key==='mental'?[10,11]:[];
+ return houses.includes(fromNo)||houses.includes(toNo);
+}
+function countCensusDailyEvents(scope,key,date=localDateKey()){
  const ids=new Set(censusEventPeople(scope,key).map(p=>String(p.id)));
- return allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===localDateKey()&&ids.has(String(e.personId))).length;
+ return allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===String(date)&&
+  (ids.has(String(e.personId))||censusEventTouchesScope(e,scope,key))).length;
 }
 function renderCensusDailyEvents(scope,key,date){
  const ids=new Set(censusEventPeople(scope,key).map(p=>String(p.id)));
