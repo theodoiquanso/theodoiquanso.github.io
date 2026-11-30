@@ -2067,7 +2067,7 @@ function censusZoneReportRows(z,date=localDateKey()){
  const ageOf=p=>censusAge(p);
  const count=(arr,gender,older)=>arr.filter(p=>p.gioitinh===gender&&ageOf(p)!==null&&(older?ageOf(p)>=60:ageOf(p)<60)).length;
  const rows=houses.map(n=>{
-  const list=present.filter(p=>String(p.nha||'').trim()==='Nhà '+n);
+  const list=present.filter(p=>!loose.includes(p)&&String(p.nha||'').trim()==='Nhà '+n);
   return {name:'Nhà '+n,total:list.length,overMale:count(list,'Nam',true),overFemale:count(list,'Nữ',true),underMale:count(list,'Nam',false),underFemale:count(list,'Nữ',false),note:censusMovementNoteForHouse('Nhà '+n,date)};
  });
  rows.push({name:'Cánh lẻ',total:loose.length,overMale:count(loose,'Nam',true),overFemale:count(loose,'Nữ',true),underMale:count(loose,'Nam',false),underFemale:count(loose,'Nữ',false)});
