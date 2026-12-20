@@ -2120,20 +2120,25 @@ function censusZoneReportRows(z,date=localDateKey()){
   {name:'Tổng',list:present}
  ].map(x=>({name:x.name,total:x.list.length,over:x.list.filter(p=>ageOf(p)!==null&&ageOf(p)>=60).length,under:x.list.filter(p=>ageOf(p)!==null&&ageOf(p)<60).length}))};
 }
-function censusZoneReportHtml(z,date=localDateKey()){
+function censusZoneReportHtml(z,date=localDateKey(),preparedBy='',editable=true){
  const data=censusZoneReportRows(z,date);
  const safeDate=esc(formatDateVN(date));
  const body=data.rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td>${r.total}</td><td>${r.overMale||''}</td><td>${r.overFemale||''}</td><td>${r.underMale||''}</td><td>${r.underFemale||''}</td><td style="white-space:pre-line;text-align:left">${esc(r.note||'')}</td></tr>`).join('');
  const summary=data.summary.map(r=>`<tr><td colspan="2">${esc(r.name)}</td><td>${r.total}</td><td colspan="2">${r.over||''}</td><td colspan="2">${r.under||''}</td><td style="white-space:pre-line;text-align:left">${r.name==='Tổng'?esc((data.zoneStatusNotes||[]).join('\n')):''}</td></tr>`).join('');
- return `<div class="census-zone-report-print"><h3 style="text-align:center;margin:8px 0">BÁO CÁO QUÂN SỐ ${esc(censusZoneName(z).toLocaleUpperCase('vi'))}</h3><div style="text-align:center;margin-bottom:10px">Ngày ${safeDate}</div><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th rowspan="2">STT</th><th rowspan="2">Nhà</th><th rowspan="2">Hiện diện</th><th colspan="2">Trên 60 tuổi</th><th colspan="2">Dưới 60 tuổi</th><th rowspan="2">Ghi chú</th></tr><tr><th>Nam</th><th>Nữ</th><th>Nam</th><th>Nữ</th></tr></thead><tbody>${body}<tr><td colspan="8" style="height:8px"></td></tr>${summary}</tbody></table><div style="text-align:right;margin-top:18px">Người lập báo cáo: ....................................</div></div>`;
+ return `<div class="census-zone-report-print"><h3 style="text-align:center;margin:8px 0">BÁO CÁO QUÂN SỐ ${esc(censusZoneName(z).toLocaleUpperCase('vi'))}</h3><div style="text-align:center;margin-bottom:10px">Ngày ${safeDate}</div><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th rowspan="2">STT</th><th rowspan="2">Nhà</th><th rowspan="2">Hiện diện</th><th colspan="2">Trên 60 tuổi</th><th colspan="2">Dưới 60 tuổi</th><th rowspan="2">Ghi chú</th></tr><tr><th>Nam</th><th>Nữ</th><th>Nam</th><th>Nữ</th></tr></thead><tbody>${body}<tr><td colspan="8" style="height:8px"></td></tr>${summary}</tbody></table><div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:18px;font-size:14px"><span>Người lập báo cáo:</span>${editable?`<input id="censusZonePreparedBy" type="text" maxlength="120" value="${esc(preparedBy)}" placeholder="Nhập họ tên người lập báo cáo" oninput="censusZoneReportPreparedBy=this.value" style="width:260px;max-width:45%;padding:7px 8px;border:1px solid #94a3b8;border-radius:5px;font:inherit;background:#fff;color:#111">`:`<span style="display:inline-block;min-width:260px;text-align:center;border-bottom:1px solid #333;padding:5px 8px">${esc(preparedBy)}</span>`}</div></div>`;
 }
+let censusZoneReportPreparedBy='';
 function renderCensusZoneReport(z){
  const date=document.getElementById('censusZoneReportDate')?.value||localDateKey();
  const host=document.getElementById('censusZoneReportPreview');
- if(host)host.innerHTML=censusZoneReportHtml(z,date);
+ const current=document.getElementById('censusZonePreparedBy')?.value;
+ if(current!==undefined)censusZoneReportPreparedBy=current;
+ if(host)host.innerHTML=censusZoneReportHtml(z,date,censusZoneReportPreparedBy,true);
 }
 function exportCensusZoneReport(z,format){
  const date=document.getElementById('censusZoneReportDate')?.value||localDateKey();
+ const enteredName=document.getElementById('censusZonePreparedBy')?.value??censusZoneReportPreparedBy;
+ censusZoneReportPreparedBy=String(enteredName||'').trim();
  const data=censusZoneReportRows(z,date);
  const rows=[
   ['BÁO CÁO QUÂN SỐ '+censusZoneName(z).toLocaleUpperCase('vi')],
@@ -2142,8 +2147,9 @@ function exportCensusZoneReport(z,format){
  ];
  data.rows.forEach((r,i)=>rows.push([i+1,r.name,r.total,r.overMale,r.overFemale,r.underMale,r.underFemale,r.note||'']));
  rows.push([],['','Nữ',data.summary[0].total,data.summary[0].over,'',data.summary[0].under,'',''],['','Nam',data.summary[1].total,data.summary[1].over,'',data.summary[1].under,'',''],['','Tổng',data.summary[2].total,data.summary[2].over,'',data.summary[2].under,'',(data.zoneStatusNotes||[]).join('; ')]);
+ rows.push([],['','','','','','','Người lập báo cáo:',censusZoneReportPreparedBy]);
  if(format==='excel'){downloadFormattedExcel('Bao_cao_quan_so_'+z+'_'+date+'.xls',rows);return;}
- const html=`<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>body{font-family:Arial;padding:20px;color:#111}table,th,td{border:1px solid #333;border-collapse:collapse;padding:7px;text-align:center}th{background:#eee}h3{text-align:center}@media print{body{padding:0}}</style></head><body>${censusZoneReportHtml(z,date)}</body></html>`;
+ const html=`<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>body{font-family:Arial;padding:20px;color:#111}table,th,td{border:1px solid #333;border-collapse:collapse;padding:7px;text-align:center}th{background:#eee}h3{text-align:center}@media print{body{padding:0}}</style></head><body>${censusZoneReportHtml(z,date,censusZoneReportPreparedBy,false)}</body></html>`;
  showReportInApp(html,'Báo cáo quân số — '+censusZoneName(z));
 }
 
