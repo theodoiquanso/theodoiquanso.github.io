@@ -453,6 +453,11 @@ body.meal-only-authenticated #mealOnlyBar{display:flex}
  <div class="field"><label for="moneyExportContent">Nội dung</label><input id="moneyExportContent" placeholder="Nhập nội dung (nếu có)"></div>
  <div class="field"><label>Nhà</label><input id="moneyExportHouse" readonly></div>
 </div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+ <input id="moneyExportSearch" type="search" placeholder="🔎 Tìm nhanh theo họ tên hoặc số sổ..." oninput="filterMoneyExportPeople()" style="flex:1;min-width:220px;padding:10px;border:1px solid #cbd5e1;border-radius:8px">
+ <button type="button" class="btn blue" onclick="toggleMoneyExportVisible(true)">☑ Chọn tất cả</button>
+ <button type="button" class="btn gray" onclick="toggleMoneyExportVisible(false)">Bỏ chọn</button>
+</div>
 <div id="moneyExportPeople" style="max-height:42vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px"></div>
 <div style="background:#f7fafc;border:1px solid #dce5ec;border-radius:8px;padding:12px;margin-top:12px">
  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>Đã chọn: <span id="moneySelectedCount">0</span> đối tượng</b><b>Tổng cộng: <span id="moneyTotal">0</span></b></div>
@@ -1478,6 +1483,13 @@ async function savePerson(e){
     if(!Array.isArray(savedRows)||!savedRows.some(x=>String(x.id)===String(p.id))){
       throw new Error('Máy chủ không xác nhận đã ghi hồ sơ này. Dữ liệu chưa được xác nhận lưu; vui lòng thử lại và kiểm tra quyền Supabase.');
     }
+    // Xác minh đúng trạng thái được chọn, không chỉ xác minh hồ sơ có tồn tại.
+    const savedRow=savedRows.find(x=>String(x.id)===String(p.id));
+    const normalizeStatus=v=>String(v||'').trim().toLocaleLowerCase('vi-VN');
+    const savedStatus=savedRow?.data&&typeof savedRow.data==='object'?savedRow.data.trangthai:undefined;
+    if(normalizeStatus(savedStatus)!==normalizeStatus(p.trangthai)){
+      throw new Error('Máy chủ chưa cập nhật trạng thái '+p.trangthai+'. Hồ sơ vẫn đang giữ trạng thái cũ; vui lòng thử lưu lại hoặc báo ADMIN kiểm tra quyền cập nhật.');
+    }
     // Đọc lại chính hồ sơ từ view mà ứng dụng dùng khi tải trang/F5.
     // Nếu không đọc thấy, không cập nhật giao diện như thể đã lưu thành công.
     const verify=await api('so_tay_suc_khoe_tom_tat?select=id,data,updated_at&id=eq.'+encodeURIComponent(p.id)+'&limit=1');
@@ -1488,6 +1500,9 @@ async function savePerson(e){
     }
     const verifiedRow=verifyRows.find(x=>String(x.id)===String(p.id));
     const serverPerson=verifiedRow?.data&&typeof verifiedRow.data==='object'?Object.assign({id:verifiedRow.id},verifiedRow.data):p;
+    if(normalizeStatus(serverPerson.trangthai)!==normalizeStatus(p.trangthai)){
+      throw new Error('Đã gửi yêu cầu nhưng dữ liệu đọc lại từ máy chủ vẫn là trạng thái “'+(serverPerson.trangthai||'chưa xác định')+'”, chưa phải “'+p.trangthai+'”. Phần mềm không xác nhận lưu thành công để tránh mất dữ liệu.');
+    }
     const returnDetailId=old?personEditReturnDetailId:null;personEditReturnDetailId=null;
     // Cập nhật giao diện từ chính dữ liệu máy chủ vừa đọc xác nhận.
     Object.assign(p,serverPerson);
@@ -2051,6 +2066,11 @@ function censusMovementNoteForHouse(houseName,date){
   const name=String(e.ten||person?.ten||'Chưa rõ tên').trim();
   const year=String(e.namsinh||person?.namsinh||'').trim();
   const who=name+(year?' '+year:'');
+  // Ghi rõ các trường hợp giảm quân số ngay tại cột Ghi chú của đúng Nhà.
+  if(e.type==='decrease'&&['Hồi gia','Tử vong'].includes(String(e.to||'').trim())&&fromNo===houseNo){
+   notes.push(String(e.to).trim()+': '+who);
+   continue;
+  }
   // Ẩn riêng hai ghi chú chuyển Nhà 4 -> Nhà 9/8 đã được người dùng yêu cầu bỏ khỏi báo cáo.
   // Chỉ ẩn trên báo cáo quân số; không xóa lịch sử chuyển vị trí hay hồ sơ gốc.
   const reportOnlyHiddenMovements=new Set(['le tan minh anh|1964','doan van anh|1956']);
@@ -2091,9 +2111,10 @@ function censusZoneReportRows(z,date=localDateKey()){
   const list=present.filter(p=>!loose.includes(p)&&String(p.nha||'').trim()==='Nhà '+n);
   return {name:'Nhà '+n,total:list.length,overMale:count(list,'Nam',true),overFemale:count(list,'Nữ',true),underMale:count(list,'Nam',false),underFemale:count(list,'Nữ',false),note:censusMovementNoteForHouse('Nhà '+n,date)};
  });
- rows.push({name:'Cánh lẻ',total:loose.length,overMale:count(loose,'Nam',true),overFemale:count(loose,'Nữ',true),underMale:count(loose,'Nam',false),underFemale:count(loose,'Nữ',false)});
+ rows.push({name:'Cánh lẻ',total:loose.length,overMale:count(loose,'Nam',true),overFemale:count(loose,'Nữ',true),underMale:count(loose,'Nam',false),underFemale:count(loose,'Nữ',false),note:censusMovementNoteForHouse('Cánh lẻ',date)});
  const male=present.filter(p=>p.gioitinh==='Nam'), female=present.filter(p=>p.gioitinh==='Nữ');
- return {rows,present,male,female,summary:[
+ const zoneStatusNotes=allDailyEvents().filter(e=>String(e.date||String(e.dateTime||'').slice(0,10))===String(date)&&e.type==='decrease'&&['Hồi gia','Tử vong'].includes(String(e.to||'').trim())&&(()=>{const n=censusReportHouseNumber(e.from);return n!==null&&houses.includes(n)})()).map(e=>String(e.to).trim()+': '+String(e.ten||people.find(p=>String(p.id)===String(e.personId))?.ten||'Chưa rõ tên')+(e.namsinh?' '+e.namsinh:''));
+ return {rows,present,male,female,zoneStatusNotes,summary:[
   {name:'Nữ',list:female},
   {name:'Nam',list:male},
   {name:'Tổng',list:present}
@@ -2103,7 +2124,7 @@ function censusZoneReportHtml(z,date=localDateKey()){
  const data=censusZoneReportRows(z,date);
  const safeDate=esc(formatDateVN(date));
  const body=data.rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td>${r.total}</td><td>${r.overMale||''}</td><td>${r.overFemale||''}</td><td>${r.underMale||''}</td><td>${r.underFemale||''}</td><td style="white-space:pre-line;text-align:left">${esc(r.note||'')}</td></tr>`).join('');
- const summary=data.summary.map(r=>`<tr><td colspan="2">${esc(r.name)}</td><td>${r.total}</td><td colspan="2">${r.over||''}</td><td colspan="2">${r.under||''}</td><td></td></tr>`).join('');
+ const summary=data.summary.map(r=>`<tr><td colspan="2">${esc(r.name)}</td><td>${r.total}</td><td colspan="2">${r.over||''}</td><td colspan="2">${r.under||''}</td><td style="white-space:pre-line;text-align:left">${r.name==='Tổng'?esc((data.zoneStatusNotes||[]).join('\n')):''}</td></tr>`).join('');
  return `<div class="census-zone-report-print"><h3 style="text-align:center;margin:8px 0">BÁO CÁO QUÂN SỐ ${esc(censusZoneName(z).toLocaleUpperCase('vi'))}</h3><div style="text-align:center;margin-bottom:10px">Ngày ${safeDate}</div><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th rowspan="2">STT</th><th rowspan="2">Nhà</th><th rowspan="2">Hiện diện</th><th colspan="2">Trên 60 tuổi</th><th colspan="2">Dưới 60 tuổi</th><th rowspan="2">Ghi chú</th></tr><tr><th>Nam</th><th>Nữ</th><th>Nam</th><th>Nữ</th></tr></thead><tbody>${body}<tr><td colspan="8" style="height:8px"></td></tr>${summary}</tbody></table><div style="text-align:right;margin-top:18px">Người lập báo cáo: ....................................</div></div>`;
 }
 function renderCensusZoneReport(z){
@@ -2120,7 +2141,7 @@ function exportCensusZoneReport(z,format){
   ['STT','Nhà','Hiện diện','Trên 60 tuổi - Nam','Trên 60 tuổi - Nữ','Dưới 60 tuổi - Nam','Dưới 60 tuổi - Nữ','Ghi chú']
  ];
  data.rows.forEach((r,i)=>rows.push([i+1,r.name,r.total,r.overMale,r.overFemale,r.underMale,r.underFemale,r.note||'']));
- rows.push([],['','Nữ',data.summary[0].total,data.summary[0].over,'',data.summary[0].under,'',''],['','Nam',data.summary[1].total,data.summary[1].over,'',data.summary[1].under,'',''],['','Tổng',data.summary[2].total,data.summary[2].over,'',data.summary[2].under,'','']);
+ rows.push([],['','Nữ',data.summary[0].total,data.summary[0].over,'',data.summary[0].under,'',''],['','Nam',data.summary[1].total,data.summary[1].over,'',data.summary[1].under,'',''],['','Tổng',data.summary[2].total,data.summary[2].over,'',data.summary[2].under,'',(data.zoneStatusNotes||[]).join('; ')]);
  if(format==='excel'){downloadFormattedExcel('Bao_cao_quan_so_'+z+'_'+date+'.xls',rows);return;}
  const html=`<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>body{font-family:Arial;padding:20px;color:#111}table,th,td{border:1px solid #333;border-collapse:collapse;padding:7px;text-align:center}th{background:#eee}h3{text-align:center}@media print{body{padding:0}}</style></head><body>${censusZoneReportHtml(z,date)}</body></html>`;
  showReportInApp(html,'Báo cáo quân số — '+censusZoneName(z));
@@ -3271,6 +3292,37 @@ let moneyExportHouseNumber = 1;
 let moneyExportZone = '';
 let moneyExportScope = 'house';
 let moneyExportPeopleCache = [];
+function moneyExportPersonRowHtml(p, fallbackHouse='') {
+  const id=String(p.id||'');
+  const name=String(p.ten||'Chưa có tên');
+  const book=String(p.soSo||'Chưa cập nhật');
+  const house=String(p.nha||fallbackHouse||'');
+  const searchable=(name+' '+book+' '+house).toLocaleLowerCase('vi-VN');
+  return `<div class="money-row" data-search="${esc(searchable)}" style="display:grid;grid-template-columns:30px minmax(0,1fr) minmax(120px,180px);gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid #edf0f3"><input class="money-person-check" type="checkbox" data-person-id="${esc(id)}" onchange="updateMoneyExportPreview()" style="width:20px;height:20px"><label style="margin:0"><b>${esc(name)}</b><br><small>Số sổ: ${esc(book)} · Năm sinh: ${esc(p.namsinh||'Chưa cập nhật')} · ${esc(house)}</small></label><input class="money-amount" type="text" inputmode="numeric" placeholder="Ví dụ: 20,000" data-person-id="${esc(id)}" oninput="updateMoneyExportPreview()" onblur="formatMoneyInput(this)" style="width:100%"></div>`;
+}
+function renderMoneyExportPeopleList(emptyMessage) {
+  const host=$('moneyExportPeople');
+  if(!host)return;
+  host.innerHTML=moneyExportPeopleCache.length
+    ? moneyExportPeopleCache.map(p=>moneyExportPersonRowHtml(p, $('moneyExportHouse')?.value||'')).join('')
+    : `<div class="notice">${emptyMessage}</div>`;
+  if($('moneyExportSearch'))$('moneyExportSearch').value='';
+  updateMoneyExportPreview();
+}
+function filterMoneyExportPeople() {
+  const q=String($('moneyExportSearch')?.value||'').trim().toLocaleLowerCase('vi-VN');
+  document.querySelectorAll('#moneyExportPeople .money-row').forEach(row=>{
+    row.style.display=(!q||String(row.dataset.search||'').includes(q))?'grid':'none';
+  });
+}
+function toggleMoneyExportVisible(checked) {
+  document.querySelectorAll('#moneyExportPeople .money-row').forEach(row=>{
+    if(row.style.display==='none')return;
+    const box=row.querySelector('.money-person-check');
+    if(box)box.checked=!!checked;
+  });
+  updateMoneyExportPreview();
+}
 function openMoneyExport(type, houseNumber) {
   moneyExportScope = 'house'; moneyExportZone = '';
   moneyExportType = type === 'GUI' ? 'GUI' : 'RUT';
@@ -3280,8 +3332,7 @@ function openMoneyExport(type, houseNumber) {
   $('moneyExportTitle').textContent = moneyExportType === 'RUT' ? '💵 Đối tượng BTXH rút tiền — ' + house : '💰 Đối tượng BTXH gửi tiền — ' + house;
   $('moneyExportHouse').value = house;
   $('moneyExportContent').value = '';
-  $('moneyExportPeople').innerHTML = moneyExportPeopleCache.length ? moneyExportPeopleCache.map(p => `<div class="money-row" style="display:grid;grid-template-columns:30px minmax(0,1fr) minmax(120px,180px);gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid #edf0f3"><input class="money-person-check" type="checkbox" data-person-id="${esc(String(p.id||''))}" onchange="updateMoneyExportPreview()" style="width:20px;height:20px"><label style="margin:0"><b>${esc(p.ten||'Chưa có tên')}</b><br><small>Số sổ: ${esc(p.soSo||'Chưa cập nhật')} · Năm sinh: ${esc(p.namsinh||'Chưa cập nhật')} · ${esc(p.nha||house)}</small></label><input class="money-amount" type="text" inputmode="numeric" placeholder="Ví dụ: 20,000" data-person-id="${esc(String(p.id||''))}" oninput="updateMoneyExportPreview()" onblur="formatMoneyInput(this)" style="width:100%"></div>`).join('') : '<div class="notice">Nhà này chưa có đối tượng đang được quản lý.</div>';
-  updateMoneyExportPreview();
+  renderMoneyExportPeopleList('Nhà này chưa có đối tượng đang được quản lý.');
   openModal('moneyExportModal');
 }
 function openMoneyExportZone(type, zone) {
@@ -3294,8 +3345,8 @@ function openMoneyExportZone(type, zone) {
   $('moneyExportTitle').textContent = (moneyExportType === 'RUT' ? '💵 Rút tiền BTXH — ' : '💰 Gửi tiền BTXH — ') + censusZoneName(zone) + ' (ADMIN)';
   $('moneyExportHouse').value = 'Toàn Khu';
   $('moneyExportContent').value = '';
-  $('moneyExportPeople').innerHTML = moneyExportPeopleCache.length ? moneyExportPeopleCache.map(p => `<div class="money-row" style="display:grid;grid-template-columns:30px minmax(0,1fr) minmax(120px,180px);gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid #edf0f3"><input class="money-person-check" type="checkbox" data-person-id="${esc(String(p.id||''))}" onchange="updateMoneyExportPreview()" style="width:20px;height:20px"><label style="margin:0"><b>${esc(p.ten||'Chưa có tên')}</b><br><small>Số sổ: ${esc(p.soSo||'Chưa cập nhật')} · Năm sinh: ${esc(p.namsinh||'Chưa cập nhật')} · ${esc(p.nha||'')}</small></label><input class="money-amount" type="text" inputmode="numeric" placeholder="Ví dụ: 20,000" data-person-id="${esc(String(p.id||''))}" oninput="updateMoneyExportPreview()" onblur="formatMoneyInput(this)" style="width:100%"></div>`).join('') : '<div class="notice">Khu này chưa có đối tượng đang được quản lý.</div>';
-  updateMoneyExportPreview(); openModal('moneyExportModal');
+  renderMoneyExportPeopleList('Khu này chưa có đối tượng đang được quản lý.');
+  openModal('moneyExportModal');
 }
 
 function formatMoneyInput(el) {
