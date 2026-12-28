@@ -458,6 +458,11 @@ body.meal-only-authenticated #mealOnlyBar{display:flex}
  <button type="button" class="btn blue" onclick="toggleMoneyExportVisible(true)">☑ Chọn tất cả</button>
  <button type="button" class="btn gray" onclick="toggleMoneyExportVisible(false)">Bỏ chọn</button>
 </div>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:10px;background:#eff6ff;border-radius:8px">
+<label for="moneyBulkAmount" style="font-weight:600">Nhập nhanh cùng số tiền:</label>
+<input id="moneyBulkAmount" type="text" inputmode="numeric" placeholder="Ví dụ: 20,000" style="flex:1;min-width:130px;padding:9px;border:1px solid #94a3b8;border-radius:6px" onblur="formatMoneyInput(this)">
+<button type="button" class="btn green" onclick="applyBulkMoneyAmount()">Áp dụng cho người đã chọn</button>
+</div>
 <div id="moneyExportPeople" style="max-height:42vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px"></div>
 <div style="background:#f7fafc;border:1px solid #dce5ec;border-radius:8px;padding:12px;margin-top:12px">
  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>Đã chọn: <span id="moneySelectedCount">0</span> đối tượng</b><b>Tổng cộng: <span id="moneyTotal">0</span></b></div>
@@ -2320,7 +2325,7 @@ function reviewNoteDisplay(item){
   if(match)return match[1]+(note.slice(match[0].length).trim()?' — '+note.slice(match[0].length).trim():'');
   return note||'Theo lịch';
 }
-async function showHouseReviewPanel(n, query='', period='range', showList=false, selectedDate='', rangeFrom='', rangeTo=''){
+async function showHouseReviewPanel(n, query='', period='all', showList=true, selectedDate='', rangeFrom='', rangeTo=''){
   const host=$('houseReviewPanel');if(!host)return;
   host.innerHTML='<div class="notice">Đang cập nhật lịch tái khám…</div>';
   let reviewLoadError=null;try{await loadReviews();}catch(err){reviewLoadError=err;console.error('Không cập nhật được lịch tái khám Nhà '+n+':',err);}
@@ -2437,12 +2442,12 @@ async function saveHouseReviewBatch(e,n){
       if(!p.lichTaiKham.some(x=>String(x.id)===String(row.id)))p.lichTaiKham.unshift(item);
       p.ngayTaiKham=p.lichTaiKham.map(x=>String(x.date||'').slice(0,10)).filter(Boolean).sort().at(-1)||date;
     });
-    try{await loadReviews();}catch(err){console.warn('Đã lưu lịch hàng loạt nhưng chưa tải lại được:',err);}
+    let readBackConfirmed=false; try{const rows=await loadReviews();readBackConfirmed=saved.every(x=>rows.some(y=>String(y.id)===String(x.id)));}catch(err){console.warn('Đã lưu lịch hàng loạt nhưng chưa tải lại được:',err);}
     try{localStorage.setItem('btxh_people_cache_v3_'+String(managerSession?.user?.id||''),JSON.stringify(people));}catch(err){console.warn('Không cập nhật được cache:',err);}
     houseReviewBatchSelected.clear();
     renderCensusHouse(n,$('censusContent').querySelector('.house-search')?.value||'');
-    await showHouseReviewPanel(n);
-    alert('Đã lưu thành công '+saved.length+' lịch tái khám cho '+house+' ngày '+formatDateVN(date)+'.');
+    await showHouseReviewPanel(n,'','all',true,'','','');
+    alert(readBackConfirmed?'Đã lưu và xác nhận hiển thị '+saved.length+' lịch tái khám cho '+house+' ngày '+formatDateVN(date)+'.':'Máy chủ đã nhận '+saved.length+' lịch nhưng chưa đọc lại được đầy đủ. Vui lòng kiểm tra quyền SELECT/RLS; không nhập lại để tránh trùng.');
   }catch(err){showCloudError(err);}
   finally{if(btn){btn.disabled=false;btn.textContent='＋ Lưu lịch cho tất cả người đã chọn';}}
 }
@@ -2584,7 +2589,7 @@ async function savePersonReview(e,n,id){
     }
     try{localStorage.setItem('btxh_people_cache_v3_'+String(managerSession?.user?.id||''),JSON.stringify(people));}catch(cacheErr){console.warn('Không cập nhật được cache lịch tái khám:',cacheErr);}
     renderCensusHouse(n,$('censusContent').querySelector('.house-search')?.value||'');
-    await showHouseReviewPanel(n);
+    await showHouseReviewPanel(n,'','all',true,'','','');
     if(readBackConfirmed){
       alert('Đã lưu lượt tái khám và đọc xác nhận lại được từ máy chủ.');
     }else{
@@ -2629,7 +2634,7 @@ async function deletePersonReview(id,reviewId,n){
     }
     try{localStorage.setItem('btxh_people_cache_v3_'+String(managerSession?.user?.id||''),JSON.stringify(people));}catch(cacheErr){console.warn('Không cập nhật được cache sau khi xóa lịch:',cacheErr);}
     renderCensusHouse(n,query);
-    await showHouseReviewPanel(n);
+    await showHouseReviewPanel(n,'','all',true,'','','');
     personEditReturnState=null;
     alert('Đã xóa lượt tái khám và cập nhật lại danh sách.');
   }catch(err){personEditReturnState=null;showCloudError(err);}
@@ -3312,7 +3317,7 @@ function renderMoneyExportPeopleList(emptyMessage) {
   host.innerHTML=moneyExportPeopleCache.length
     ? moneyExportPeopleCache.map(p=>moneyExportPersonRowHtml(p, $('moneyExportHouse')?.value||'')).join('')
     : `<div class="notice">${emptyMessage}</div>`;
-  if($('moneyExportSearch'))$('moneyExportSearch').value='';
+  if($('moneyExportSearch'))$('moneyExportSearch').value=''; if($('moneyBulkAmount'))$('moneyBulkAmount').value='';
   updateMoneyExportPreview();
 }
 function filterMoneyExportPeople() {
@@ -3328,6 +3333,16 @@ function toggleMoneyExportVisible(checked) {
     if(box)box.checked=!!checked;
   });
   updateMoneyExportPreview();
+}
+function applyBulkMoneyAmount() {
+ const input=$('moneyBulkAmount');
+ const digits=String(input.value||'').replace(/[^0-9]/g,'');
+ if(!digits){alert('Vui lòng nhập số tiền.');input.focus();return;}
+ const rows=Array.from(document.querySelectorAll('#moneyExportPeople .money-person-check:checked'));
+ if(!rows.length){alert('Vui lòng chọn ít nhất một đối tượng.');return;}
+ const formatted=Number(digits).toLocaleString('en-US');
+ rows.forEach(ch=>{const amount=ch.closest('.money-row').querySelector('.money-amount');if(amount)amount.value=formatted;});
+ input.value=formatted;updateMoneyExportPreview();
 }
 function openMoneyExport(type, houseNumber) {
   moneyExportScope = 'house'; moneyExportZone = '';
@@ -3416,7 +3431,7 @@ function moneyPreviewDocument() {
   const body=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${escHtml(r.p.soSo||'')}</td><td class="name">${escHtml(moneyTitleCaseName(r.p.ten||''))}</td><td>${escHtml(r.p.namsinh||'')}</td><td>${escHtml(r.p.nha||('Nhà '+moneyExportHouseNumber))}</td><td class="amount">${r.amount.toLocaleString('vi-VN')}</td><td></td><td></td></tr>`).join('');
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${title}</title><style>
   @page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font-family:"Times New Roman",serif;color:#111;margin:0;font-size:12pt}.paper{width:100%;margin:auto}.org{font-weight:bold;font-size:12pt}.title{text-align:center;font-size:17pt;font-weight:bold;margin:10px 0 16px}.content{margin:8px 0 10px;min-height:22px;border-bottom:1px dotted #555;padding-bottom:4px}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #555;padding:5px 4px;text-align:center;overflow-wrap:anywhere;height:28px}th{font-weight:bold;background:#f3f3f3}td.name{text-align:left}td.amount{text-align:right;white-space:nowrap}.total td{font-weight:bold}.words{margin-top:8px;font-weight:bold;overflow-wrap:anywhere}.date{text-align:right;margin:20px 12px 16px}.signatures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center;font-weight:bold;margin-top:12px}.signatures div{min-height:95px}.signatures small{display:block;font-weight:normal;margin-top:4px}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}.no-print{display:none}}
-  </style></head><body><div class="paper"><div class="org">TRUNG TÂM BẢO TRỢ XÃ HỘI TÂN HIỆP</div><div class="title">${title}</div><div class="content">Nội dung: ${escHtml(content||'………………………………………………………………………………………………')}</div><table><colgroup><col style="width:6%"><col style="width:10%"><col style="width:30%"><col style="width:9%"><col style="width:11%"><col style="width:13%"><col style="width:10%"><col style="width:11%"></colgroup><thead><tr><th>Số TT</th><th>Số sổ</th><th>Họ và tên</th><th>Năm sinh</th><th>Nhà</th><th>Số tiền</th><th>Ký gửi</th><th>Ghi chú</th></tr></thead><tbody>${body}<tr class="total"><td colspan="5" style="text-align:left">Tổng cộng</td><td class="amount">${total.toLocaleString('vi-VN')}</td><td></td><td></td></tr></tbody></table><div class="words">Số tiền bằng chữ: ${escHtml(moneyNumberWords(total))}</div><div class="date">${dateText}</div><div class="signatures"><div>Cán bộ quản lý<small>(Ký, ghi rõ họ tên)</small></div><div>Phòng - Khu<small>(Ký, ghi rõ họ tên)</small></div><div>Kế toán trưởng<small>(Ký, ghi rõ họ tên)</small></div><div>Thủ trưởng đơn vị<small>(Ký, ghi rõ họ tên)</small></div></div></div></body></html>`;
+  </style></head><body><div class="paper"><div class="org">TRUNG TÂM BẢO TRỢ XÃ HỘI TÂN HIỆP</div><div class="title">${title}</div><div class="content">Nội dung: ${escHtml(content||'………………………………………………………………………………………………')}</div><table><colgroup><col style="width:6%"><col style="width:10%"><col style="width:30%"><col style="width:9%"><col style="width:11%"><col style="width:13%"><col style="width:10%"><col style="width:11%"></colgroup><thead><tr><th>Số TT</th><th>Số sổ</th><th>Họ và tên</th><th>Năm sinh</th><th>Nhà</th><th>Số tiền</th><th>${moneyExportType==='RUT'?'Ký rút':'Ký gửi'}</th><th>Ghi chú</th></tr></thead><tbody>${body}<tr class="total"><td colspan="5" style="text-align:left">Tổng cộng</td><td class="amount">${total.toLocaleString('vi-VN')}</td><td></td><td></td></tr></tbody></table><div class="words">Số tiền bằng chữ: ${escHtml(moneyNumberWords(total))}</div><div class="date">${dateText}</div><div class="signatures"><div>Cán bộ quản lý<small>(Ký, ghi rõ họ tên)</small></div><div>Phòng - Khu<small>(Ký, ghi rõ họ tên)</small></div><div>Kế toán trưởng<small>(Ký, ghi rõ họ tên)</small></div><div>Thủ trưởng đơn vị<small>(Ký, ghi rõ họ tên)</small></div></div></div></body></html>`;
 }
 function previewMoneyTemplate(){
  const doc=moneyPreviewDocument();if(!doc)return;
@@ -3449,7 +3464,7 @@ async function exportMoneyTemplate() {
     ws.getCell('A2').font={name:'Times New Roman',size:16,bold:true}; ws.getCell('A2').alignment={horizontal:'center',vertical:'middle'}; ws.getRow(2).height=32;
     ws.mergeCells('A3:H3'); ws.getCell('A3').value='Nội dung: '+(content||'…………………………………………………………………………………………………………');
     ws.getCell('A3').font={name:'Times New Roman',size:12}; ws.getCell('A3').alignment={horizontal:'left',vertical:'middle',wrapText:true}; ws.getRow(3).height=24;
-    const headers=['Số TT','Số sổ','Họ và tên','Năm sinh','Nhà','Số tiền','Ký gửi','Ghi chú'];
+    const headers=['Số TT','Số sổ','Họ và tên','Năm sinh','Nhà','Số tiền',moneyExportType==='RUT'?'Ký rút':'Ký gửi','Ghi chú'];
     headers.forEach((v,i)=>{const c=ws.getCell(4,i+1);c.value=v;c.font={name:'Times New Roman',size:12,bold:true};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFEFEFEF'}};c.border={top:{style:'thin'},bottom:{style:'thin'},left:{style:'thin'},right:{style:'thin'}};});
     ws.getRow(4).height=32;
     rows.forEach((r,i)=>{
