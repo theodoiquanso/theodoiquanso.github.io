@@ -1112,6 +1112,14 @@ async function openPerson(id=null){
   }
   openModal('personModal');
 }
+async function openPersonForMedical(){
+  if(isViewer()){alert('Tài khoản người xem chỉ được xem, không được thêm hồ sơ.');return;}
+  await openPerson();
+  if($('editId').value)return;
+  if(isAdmin()||isMedicalAccount()||!isManager())$('nha').value='Y tế';
+  $('vitri').value='Phòng Y tế';
+  toggleLocationFields();
+}
 function openPersonForHouse(n){
   openPerson();
   const house='Nhà '+n;
@@ -2775,6 +2783,7 @@ function showDashboardList(type){
   title=type==='all'?'Tất cả đối tượng':normalizedType==='Phòng Y tế'?'Danh sách đối tượng tại Y tế':'Danh sách đối tượng tại Bệnh viện';
   const list=sortPeopleByName((type==='all'?people:people.filter(p=>currentLocation(p)===normalizedType)).filter(p=>isCurrentlyManaged(p)));
   html=list.length?list.map(p=>`<div class="dx-item"><b>${esc(p.ten)}</b> — ${esc(p.ma)}<br>Vị trí: ${esc(locationText(p))}<br>Khuyết tật: ${esc(p.khuyettat||'Chưa cập nhật')}<br>Tình trạng: ${esc(p.tinhTrang||'—')}<br><button class="btn blue" onclick="viewPerson('${p.id}')">Xem hồ sơ</button></div>`).join(''):'Chưa có đối tượng đang quản lý trong mục này.';
+  if(normalizedType==='Phòng Y tế'&&!isViewer()){html='<div style="margin:10px 0"><button type="button" class="btn green" onclick="openPersonForMedical()">＋ Thêm đối tượng vào Y tế</button></div>'+html;}
  }else if(type==='med'){
   title='Danh sách người đang uống thuốc';const list=sortPeopleByName(people.filter(isTakingMedicine));html=list.map(p=>`<div class="dx-item"><b>${esc(p.ten)}</b> — ${esc(p.ma)}<br>Thuốc: ${esc(meds(p))}<br><button class="btn blue" onclick="viewPerson('${p.id}')">Xem hồ sơ</button></div>`).join('');if(!html)html='Chưa có dữ liệu trong mục này.';
  }else{
